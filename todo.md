@@ -1,0 +1,59 @@
+# Project TODO
+
+- [x] Establish the Wolvcapital AI product scope, original visual direction, and portability constraints.
+- [x] Review general widget-installation and provider-adapter patterns without copying proprietary interface elements.
+- [x] Design a portable conversation, message, assignment, visitor, policy, knowledge, tag, canned-reply, and notification data model.
+- [x] Build the immersive Wolvcapital AI operator workspace with inbox, live queue, visitor context, searchable history, assignment, notes, tags, and status controls.
+- [x] Build a mobile-responsive embeddable visitor widget with branded launcher, welcome flow, offline form, transcript continuity, and clear human-handoff states.
+- [x] Add a copy-paste JavaScript installation snippet and widget behavior/branding controls.
+- [x] Implement provider-agnostic AI response orchestration for Groq and Gemini with server-side credentials, configured business guidance, persistent resolution attempts, and direct-human-request handling.
+- [x] Add knowledge-source management and retrieval-ready knowledge embedding configuration.
+- [x] Implement configurable escalation rules, human routing, ownership, waiting states, and concise AI handoff summaries.
+- [x] Deliver real-time-safe conversation, assignment, and status updates without manual browser refreshes.
+- [x] Add owner/agent alerts for visitor arrival, high-priority escalation, assignment, and response-expectation breaches.
+- [x] Add team-presence, availability, business-guidance, canned-reply, widget, and escalation settings.
+- [x] Add Vitest coverage for support workflow and AI escalation policy logic.
+- [x] Verify desktop and mobile workflows, accessibility, type safety, and build health.
+- [x] Document self-hosting environment, access, alerting, and real-time scaling requirements.
+- [x] Create a delivery checkpoint and provide the project version with self-hosting notes.
+- [x] Add operator controls for agent assignment and a comprehensive historical conversation search.
+- [x] Add widget offline form, customizable launcher behavior, and editable widget branding controls.
+- [x] Route human handoffs to available agents where possible and retain an unassigned waiting state otherwise.
+- [x] Add owner/agent-specific alert targeting plus a scheduler-ready setup path for response-expectation alerts.
+- [x] Add conversation-lifecycle policy tests covering handoff routing and escalation decisions.
+- [x] Perform desktop and mobile visual accessibility review of the widget and operator workspace before delivery.
+- [x] Define privacy-conscious typing-indicator and read-receipt behavior for visitor and operator conversations.
+- [x] Implement real-time typing indicators in the widget and operator workspace.
+- [x] Implement and display message read receipts for visitor and operator messages.
+- [x] Add coverage and visual verification for typing indicators and read receipts.
+- [x] Add automated coverage for typing signals, read receipt schema fields, and real-time payloads.
+- [x] Verify visible typing indicators and read receipts across the visitor widget and operator-preview workflow.
+- [x] Add consent-aware collection and display of visitor IP-derived country context.
+- [x] Add real-time visitor page-navigation updates and page-history display in the operator workspace.
+- [x] Add privacy notice and operator-facing limitations for IP-derived location data.
+- [x] Add coverage and visual verification for live visitor context updates.
+- [x] Capture and display full visitor IP, IP-derived country/region, and consent status for authorized operator diagnostics.
+- [x] Add explicit full-diagnostic data notice and retention guidance to the widget and operator controls.
+- [x] Add deterministic coverage for diagnostic schema fields, live-update signals, and country-resolution inputs.
+- [x] Verify production-style country/region resolution with proxy headers and display the persisted page trail in the operator workspace.
+- [x] Add procedure-level coverage for diagnostic persistence, page-history writes, and emitted live updates.
+- [x] Exercise the real widget diagnostic and navigation service paths with injected persistence dependencies in tests.
+- [ ] Verify authenticated operator display of consented full IP, populated country/region, and live page-trail updates.
+- [x] Audit and remove runtime dependencies on platform-specific authentication and managed-only services.
+- [x] Provide a portable environment template, local-development workflow, and distributable project archive.
+- [x] Rework the operator workspace for an uncluttered mobile-first inbox, conversation, and visitor-context experience.
+- [x] Rework the widget layout and launcher for reliable small-screen fit and touch-first interactions.
+- [x] Build website URL crawling, readable-content extraction, chunking, and embedding ingestion for knowledge sources.
+- [x] Replace the manual knowledge-content workflow with crawl status, source controls, and retrieval-ready metadata.
+- [x] Keep full visitor diagnostics controlled through explicit policy and notice rather than silent geolocation collection.
+- [x] Add mobile, portability, and crawl-ingestion test coverage and verification.
+- [x] Retire the manual knowledge-create product path so URL crawling is the only operator-facing ingestion workflow.
+- [x] Add crawler extraction, chunking, and real-time contract coverage for the crawl-and-embed workflow.
+- [x] Verify mobile visitor widget and operator layout behavior with the self-hosted access flow and source-level crawler safeguards.
+- [x] Add a checked-in self-hosted configuration template without shipping secret values.
+- [x] Add crawler extraction, chunking, URL-safety, and live-update contract coverage.
+- [x] Add crawler completion-signal coverage for the knowledge-crawl update event.
+- [x] Add an end-to-end mocked crawl workflow test covering source persistence, status transitions, and completion signal emission.
+- [x] Assert the complete crawl and index status-transition sequence in the mocked ingestion workflow test.
+- [x] Assert the ordered crawl and indexing transition sequence, including the initial crawling state, in the mocked ingestion workflow test.
+- [ ] Verify mobile self-hosted operator access and a crawl ingestion run through the UI.
