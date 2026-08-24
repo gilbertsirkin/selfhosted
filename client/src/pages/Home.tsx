@@ -326,8 +326,8 @@ function InboxView() {
   };
 
   return (
-    <div className="flex min-h-[calc(100vh-64px)] flex-col overflow-x-hidden lg:grid lg:h-screen lg:min-h-0 lg:grid-cols-[300px_minmax(420px,1fr)_270px] lg:overflow-hidden">
-      <section className="flex min-h-[15rem] max-h-[38vh] flex-col border-b border-white/10 bg-[#13172d]/35 lg:max-h-none lg:border-b-0 lg:border-r">
+    <div className="flex min-h-[100dvh] flex-col overflow-x-hidden lg:grid lg:h-screen lg:min-h-0 lg:grid-cols-[300px_minmax(420px,1fr)_270px] lg:overflow-hidden">
+      <section className="flex min-h-[14rem] max-h-[34dvh] flex-col border-b border-white/10 bg-[#13172d]/35 lg:max-h-none lg:border-b-0 lg:border-r">
         <div className="border-b border-white/10 px-4 py-5">
           <div className="flex items-center justify-between">
             <div>
@@ -405,10 +405,10 @@ function InboxView() {
           )}
         </div>
       </section>
-      <section className="flex min-h-[32rem] flex-1 flex-col bg-[radial-gradient(circle_at_78%_0%,rgba(45,222,190,.09),transparent_30%),#11152a] lg:min-h-0">
+      <section className="flex min-h-[28rem] flex-1 flex-col bg-[radial-gradient(circle_at_78%_0%,rgba(45,222,190,.09),transparent_30%),#11152a] lg:min-h-0">
         {conversation ? (
           <>
-            <header className="flex items-center justify-between border-b border-white/10 px-5 py-4">
+            <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-4 py-3 sm:px-5 sm:py-4">
               <div className="flex items-center gap-3">
                 <div className="grid h-9 w-9 place-items-center rounded-full bg-violet-300/10">
                   <UserRound className="h-4 w-4 text-violet-100" />
@@ -424,7 +424,7 @@ function InboxView() {
                   </p>
                 </div>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex w-full items-center justify-end gap-2 sm:w-auto">
                 <select
                   value={
                     conversation.conversation.assignedUserId?.toString() ??
@@ -439,7 +439,7 @@ function InboxView() {
                           : Number(event.target.value),
                     })
                   }
-                  className="h-8 max-w-28 rounded-lg border border-white/10 bg-white/5 px-2 text-[10px] text-white outline-none"
+                  className="h-8 min-w-0 flex-1 rounded-lg border border-white/10 bg-white/5 px-2 text-[10px] text-white outline-none sm:max-w-28 sm:flex-none"
                 >
                   <option className="bg-[#19203c]" value="unassigned">
                     Route agent
@@ -467,7 +467,7 @@ function InboxView() {
                         | "closed",
                     })
                   }
-                  className="h-8 rounded-lg border border-white/10 bg-white/5 px-2 text-[10px] text-white outline-none"
+                  className="h-8 min-w-0 flex-1 rounded-lg border border-white/10 bg-white/5 px-2 text-[10px] text-white outline-none sm:flex-none"
                 >
                   <option className="bg-[#19203c]" value="open">
                     Open

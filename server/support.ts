@@ -99,6 +99,56 @@ export function evaluateEscalationPolicy(input: {
   return null;
 }
 
+function normalizeReply(value: string) {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+export function buildContextAwareFallbackReply(visitorMessage: string, options: { alreadyEscalated?: boolean; providerUnavailable?: boolean } = {}) {
+  const normalized = visitorMessage.toLowerCase();
+  const handoff = options.alreadyEscalated
+    ? "A Wolvcapital specialist is already reviewing the earlier context, and I’ll keep working with you here while they join."
+    : "I’ve alerted a Wolvcapital specialist so this can be reviewed safely, and I’ll keep helping you here while they join.";
+  const providerNote = options.providerUnavailable
+    ? "I’m unable to complete the automated lookup right now, so I will not guess or promise an outcome."
+    : "";
+  const privacy = "Please do not share passwords, PINs, one-time codes, full card or bank details, or identity-document images in this chat.";
+
+  if (/\b(withdraw|withdrawal|cash\s*out)\b/.test(normalized)) {
+    return `${handoff} ${providerNote} ${privacy} Is the withdrawal showing as pending, declined, or completed, and roughly when was it submitted?`;
+  }
+  if (/\b(deposit|funding|funds?\s+(?:missing|not\s+(?:showing|received)))\b/.test(normalized)) {
+    return `${handoff} ${providerNote} ${privacy} Is the deposit pending, failed, or completed on the sending side, and what payment method and approximate time were used?`;
+  }
+  if (/\b(kyc|verif(?:y|ication)|identity\s*(?:check|document))\b/.test(normalized)) {
+    return `${handoff} ${providerNote} ${privacy} I cannot approve documents in chat, but I can help narrow this down: what exact verification status or error is displayed?`;
+  }
+  if (/\b(security|hack(?:ed)?|fraud|unauthori[sz]ed|account\s*(?:access|locked))\b/.test(normalized)) {
+    return `${handoff} ${providerNote} ${privacy} If you think the account may be compromised, use the official account-security controls and tell me the exact message or status you see.`;
+  }
+  const excerpt = visitorMessage.replace(/\s+/g, " ").trim().slice(0, 180);
+  return `${handoff} ${providerNote} ${privacy} I want to move this forward: for “${excerpt}”, what outcome are you trying to achieve and what exact message or status do you see?`;
+}
+
+export function buildOrdinaryQuestionFallback(visitorMessage: string, knowledge: Array<{ title: string; content: string }>) {
+  const normalized = visitorMessage.toLowerCase().trim();
+  if (/^(hi|hello|hey|good\s+(?:morning|afternoon|evening))\b/.test(normalized)) {
+    return "Hello—welcome to Wolvcapital. I can help you understand the platform, find information from our website, or guide you to the right support path. What would you like to know?";
+  }
+  if (knowledge.length) {
+    const best = knowledge[0];
+    const excerpt = best.content.replace(/\s+/g, " ").trim().slice(0, 520);
+    return `Here is what I found in Wolvcapital’s ${best.title}: ${excerpt}${best.content.length > excerpt.length ? "…" : ""} If you tell me which part you need, I can narrow it down further.`;
+  }
+  return "I’m having trouble reaching the live AI service at the moment, but I’m still here. Please try again shortly, or tell me which Wolvcapital topic you need help with and I’ll use the available support information.";
+}
+
+export function avoidRepeatedAssistantReply(reply: string, messages: Array<{ authorType: string; body: string }>, visitorMessage: string, alreadyEscalated: boolean) {
+  const previousAssistant = [...messages].reverse().find(message => message.authorType === "ai")?.body;
+  return previousAssistant && normalizeReply(previousAssistant) === normalizeReply(reply)
+    ? buildContextAwareFallbackReply(visitorMessage, { alreadyEscalated })
+    : reply;
+}
+
 function cosineSimilarity(left: number[], right: number[]) {
   if (left.length !== right.length || left.length === 0) return 0;
   let dot = 0;
@@ -205,7 +255,12 @@ function discoverSameOriginLinks(html: string, base: URL) {
   return Array.from(links);
 }
 
-async function requestCompletion(provider: Provider, model: string, messages: Array<{ role: string; content: string }>) {
+export function resolveCompletionModel(provider: Provider, configuredModel: string) {
+  if (provider === "groq") return configuredModel.startsWith("gemini-") ? "llama-3.3-70b-versatile" : configuredModel;
+  return configuredModel.startsWith("gemini-") ? configuredModel : "gemini-2.5-flash";
+}
+
+export async function requestCompletion(provider: Provider, model: string, messages: Array<{ role: string; content: string }>) {
   const baseUrl = provider === "groq"
     ? "https://api.groq.com/openai/v1/chat/completions"
     : "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
@@ -218,10 +273,13 @@ async function requestCompletion(provider: Provider, model: string, messages: Ar
       "Content-Type": "application/json",
       Authorization: `Bearer ${apiKey}`,
     },
-    body: JSON.stringify({ model, messages, temperature: 0.2, max_tokens: 700 }),
+    body: JSON.stringify({ model: resolveCompletionModel(provider, model), messages, temperature: 0.5, max_completion_tokens: 700 }),
   });
 
-  if (!response.ok) throw new Error(`${provider} request failed with ${response.status}.`);
+  if (!response.ok) {
+    const details = (await response.text().catch(() => "")).replace(/\s+/g, " ").slice(0, 500);
+    throw new Error(`${provider} request failed with ${response.status}${details ? `: ${details}` : "."}`);
+  }
   const data = (await response.json()) as { choices?: Array<{ message?: { content?: string } }> };
   const content = data.choices?.[0]?.message?.content;
   if (!content) throw new Error(`${provider} returned an empty response.`);
@@ -506,7 +564,7 @@ export async function sendWidgetMessage(input: { publicId: string; visitorKey: s
       publishSupportUpdate("visitor-replied");
       return { state: "delivered" as const, reply: null };
     }
-    const visibleReply = await handoffConversation(record.conversation.id, "AI support is disabled.", `Visitor message: ${input.body.slice(0, 420)}`);
+    const visibleReply = await handoffConversation(record.conversation.id, "AI support is disabled.", `Visitor message: ${input.body.slice(0, 420)}`, buildContextAwareFallbackReply(input.body));
     return { state: "handoff" as const, reply: visibleReply };
   }
 
@@ -530,6 +588,7 @@ export async function sendWidgetMessage(input: { publicId: string; visitorKey: s
       ...history.map(message => ({ role: message.authorType === "visitor" ? "user" : "assistant", content: message.body })),
     ]);
     const decision = parseDecision(content);
+    const reply = avoidRepeatedAssistantReply(decision.reply, record.messages, input.body, alreadyEscalated);
     const finalShouldEscalate = alreadyEscalated || decision.shouldEscalate || !!forcedEscalation;
     const finalReason = forcedEscalation || decision.escalationReason;
 
@@ -539,36 +598,51 @@ export async function sendWidgetMessage(input: { publicId: string; visitorKey: s
         // the lead instead of re-running handoffConversation(), which would
         // insert a duplicate "I'm bringing in a specialist" message and
         // re-fire the escalation event on every single visitor message.
-        await db.insert(supportMessages).values({ conversationId: record.conversation.id, authorType: "ai", body: decision.reply });
+        await db.insert(supportMessages).values({ conversationId: record.conversation.id, authorType: "ai", body: reply });
         await db.update(supportConversations).set({
-          lastMessagePreview: decision.reply.slice(0, 280),
+          lastMessagePreview: reply.slice(0, 280),
           lastMessageAt: new Date(),
         }).where(eq(supportConversations.id, record.conversation.id));
         // Still ping the agent channel every message so nobody assumes the
         // visitor has gone quiet while waiting.
         publishSupportUpdate("visitor-replied");
-        return { state: "engaged-waiting" as const, reply: decision.reply };
+        return { state: "engaged-waiting" as const, reply };
       }
-      const visibleReply = await handoffConversation(record.conversation.id, finalReason, decision.summary, decision.reply);
+      const visibleReply = await handoffConversation(record.conversation.id, finalReason, decision.summary, reply);
       return { state: "handoff" as const, reply: visibleReply };
     }
-    await db.insert(supportMessages).values({ conversationId: record.conversation.id, authorType: "ai", body: decision.reply });
+    await db.insert(supportMessages).values({ conversationId: record.conversation.id, authorType: "ai", body: reply });
     await db.update(supportConversations).set({
       aiAttempts: record.conversation.aiAttempts + 1,
-      lastMessagePreview: decision.reply.slice(0, 280),
+      lastMessagePreview: reply.slice(0, 280),
       lastMessageAt: new Date(),
     }).where(eq(supportConversations.id, record.conversation.id));
     publishSupportUpdate("ai-replied");
-    return { state: "resolved" as const, reply: decision.reply };
-  } catch {
+    return { state: "resolved" as const, reply };
+  } catch (error) {
+    console.error("[Wolvcapital AI] Completion failed", error instanceof Error ? error.message : error);
+    const fallbackReply = buildContextAwareFallbackReply(input.body, { alreadyEscalated, providerUnavailable: true });
     if (alreadyEscalated) {
       // Already routed — don't re-handoff on a transient AI failure, just
       // let the agent-side notification carry this message through.
+      await db.insert(supportMessages).values({ conversationId: record.conversation.id, authorType: "ai", body: fallbackReply });
+      await db.update(supportConversations).set({ lastMessagePreview: fallbackReply.slice(0, 280), lastMessageAt: new Date() }).where(eq(supportConversations.id, record.conversation.id));
       publishSupportUpdate("visitor-replied");
-      return { state: "delivered" as const, reply: null };
+      return { state: "engaged-waiting" as const, reply: fallbackReply };
     }
-    const visibleReply = await handoffConversation(record.conversation.id, "AI provider could not complete this request.", `Visitor asked: ${input.body.slice(0, 420)}`);
-    return { state: "handoff" as const, reply: visibleReply };
+    if (forcedEscalation) {
+      const visibleReply = await handoffConversation(record.conversation.id, forcedEscalation, `Visitor asked: ${input.body.slice(0, 420)}`, fallbackReply);
+      return { state: "handoff" as const, reply: visibleReply };
+    }
+    const ordinaryReply = buildOrdinaryQuestionFallback(input.body, context);
+    await db.insert(supportMessages).values({ conversationId: record.conversation.id, authorType: "ai", body: ordinaryReply });
+    await db.update(supportConversations).set({
+      aiAttempts: record.conversation.aiAttempts + 1,
+      lastMessagePreview: ordinaryReply.slice(0, 280),
+      lastMessageAt: new Date(),
+    }).where(eq(supportConversations.id, record.conversation.id));
+    publishSupportUpdate("ai-fallback-replied");
+    return { state: "resolved" as const, reply: ordinaryReply };
   }
 }
 

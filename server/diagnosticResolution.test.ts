@@ -12,10 +12,11 @@ describe("visitor diagnostic resolution", () => {
     expect(result).toMatchObject({ ipAddress: "198.51.100.22", countryCode: "US", countryName: "United States", regionName: "California" });
   });
 
-  it("falls back to consented GeoIP resolution when no host country header exists", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => ({ json: async () => ({ success: true, country_code: "GB", country: "United Kingdom", region: "England" }) })));
+  it("stores the visitor IP without third-party lookup when no host country header exists", async () => {
+    vi.stubGlobal("fetch", vi.fn());
     const result = await getClientDiagnostics({ headers: { "x-forwarded-for": "198.51.100.23" } });
 
-    expect(result).toMatchObject({ ipAddress: "198.51.100.23", countryCode: "GB", countryName: "United Kingdom", regionName: "England" });
+    expect(result).toMatchObject({ ipAddress: "198.51.100.23", countryCode: undefined, countryName: undefined, regionName: undefined });
+    expect(fetch).not.toHaveBeenCalled();
   });
 });

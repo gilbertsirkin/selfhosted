@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { determineHandoffState, evaluateEscalationPolicy } from "./support";
+import { avoidRepeatedAssistantReply, buildContextAwareFallbackReply, buildOrdinaryQuestionFallback, determineHandoffState, evaluateEscalationPolicy, resolveCompletionModel } from "./support";
 
 describe("Wolvcapital AI escalation policy", () => {
   it("honors a direct request for a human when direct handoff is enabled", () => {
@@ -48,6 +48,32 @@ describe("Wolvcapital AI escalation policy", () => {
     });
 
     expect(result).toBeNull();
+  });
+
+  it("replaces an identical AI reply with a contextual response to the visitor's new question", () => {
+    const prior = [{ authorType: "ai", body: "A specialist is reviewing this. Please wait." }];
+    const reply = avoidRepeatedAssistantReply("A specialist is reviewing this. Please wait.", prior, "My withdrawal has been pending since yesterday.", true);
+
+    expect(reply).not.toBe(prior[0].body);
+    expect(reply).toContain("pending, declined, or completed");
+    expect(reply).toContain("already reviewing");
+  });
+
+  it("gives distinct safe fallback guidance for deposit, KYC, and account-security questions", () => {
+    expect(buildContextAwareFallbackReply("My deposit is missing.", { providerUnavailable: true })).toContain("payment method");
+    expect(buildContextAwareFallbackReply("My KYC verification failed.", { providerUnavailable: true })).toContain("verification status or error");
+    expect(buildContextAwareFallbackReply("My account was hacked.", { providerUnavailable: true })).toContain("official account-security controls");
+  });
+
+  it("keeps ordinary questions out of the specialist fallback when live completion is unavailable", () => {
+    expect(buildOrdinaryQuestionFallback("hello", [])).toContain("welcome to Wolvcapital");
+    expect(buildOrdinaryQuestionFallback("What is Wolvcapital?", [{ title: "About Wolvcapital", content: "Wolvcapital provides a digital platform for its customers." }])).toContain("About Wolvcapital");
+  });
+
+  it("uses a provider-compatible completion model after a provider change", () => {
+    expect(resolveCompletionModel("groq", "gemini-2.5-flash")).toBe("llama-3.3-70b-versatile");
+    expect(resolveCompletionModel("gemini", "llama-3.3-70b-versatile")).toBe("gemini-2.5-flash");
+    expect(resolveCompletionModel("gemini", "gemini-2.5-flash")).toBe("gemini-2.5-flash");
   });
 
   it("routes a handoff to an available agent when one is present", () => {
