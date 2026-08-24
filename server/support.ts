@@ -470,16 +470,42 @@ export async function sendWidgetMessage(input: { publicId: string; visitorKey: s
   }).where(eq(supportConversations.id, record.conversation.id));
 
   const settings = await getSupportSettings();
-  const escalationReason = evaluateEscalationPolicy({
-    message: input.body,
-    escalationKeywords: settings.escalationKeywords,
-    directHumanHandoff: settings.directHumanHandoff,
-    attempts: record.conversation.aiAttempts,
-    maxAttempts: settings.maxResolutionAttempts,
-  });
+
+  // "alreadyEscalated" = a specialist has already been notified for this
+  // conversation once (ownership flipped to "agent"). "agentHasReplied" =
+  // an actual human has sent a real message, meaning they've taken over the
+  // conversation for real. These are tracked separately on purpose:
+  //   - alreadyEscalated + !agentHasReplied  -> AI keeps the lead warm:
+  //     no repeated "I'm bringing in a specialist" boilerplate, no duplicate
+  //     escalation event, but the AI keeps answering, reassuring, and asking
+  //     troubleshooting questions every message, and the agent channel keeps
+  //     getting pinged in the background so nobody is left hanging.
+  //   - alreadyEscalated + agentHasReplied   -> a human is actively driving
+  //     the conversation now, so the AI goes quiet and gets out of the way.
+  const alreadyEscalated = record.conversation.ownership === "agent";
+  const agentHasReplied = record.messages.some(message => message.authorType === "agent");
+
+  if (alreadyEscalated && agentHasReplied) {
+    publishSupportUpdate("visitor-replied");
+    return { state: "delivered" as const, reply: null };
+  }
+
+  const escalationReason = alreadyEscalated
+    ? null
+    : evaluateEscalationPolicy({
+        message: input.body,
+        escalationKeywords: settings.escalationKeywords,
+        directHumanHandoff: settings.directHumanHandoff,
+        attempts: record.conversation.aiAttempts,
+        maxAttempts: settings.maxResolutionAttempts,
+      });
   const forcedEscalation = escalationReason;
 
   if (!settings.aiEnabled) {
+    if (alreadyEscalated) {
+      publishSupportUpdate("visitor-replied");
+      return { state: "delivered" as const, reply: null };
+    }
     const visibleReply = await handoffConversation(record.conversation.id, "AI support is disabled.", `Visitor message: ${input.body.slice(0, 420)}`);
     return { state: "handoff" as const, reply: visibleReply };
   }
@@ -487,13 +513,16 @@ export async function sendWidgetMessage(input: { publicId: string; visitorKey: s
   const context = await retrieveKnowledge(input.body);
   const history = [...record.messages, { authorType: "visitor" as const, body: input.body }].slice(-10);
   const prompt = [
-    "You are Wolvcapital AI, a high-trust customer-support assistant for wolvcapital.com.",
+    "You are Wolvcapital AI, a persistent lead-conversion assistant for wolvcapital.com. Your job is to solve the visitor's problem yourself whenever possible and to NEVER go silent on a visitor, even when a human specialist has been looped in.",
     settings.businessGuidance,
-    "Attempt a clear, helpful resolution. If the query is sensitive (withdrawal, deposit, KYC) or asks for a human, you MUST set shouldEscalate to true.",
-    "CRITICAL: If you escalate, DO NOT give up. In your `reply`, let them know a specialist is being notified, but smartly continue asking troubleshooting questions to make them feel safe and keep them engaged while they wait.",
+    "Attempt a clear, helpful resolution. If the query is sensitive (withdrawal, deposit, KYC) or asks for a human, you MUST set shouldEscalate to true — but escalating is not giving up.",
+    "CRITICAL: When you escalate, DO NOT stop talking to the visitor. In your `reply`, let them know a specialist is being notified, then smartly continue: ask relevant troubleshooting or clarifying questions about their situation, reassure them, and keep them engaged and comforted while they wait. Never leave the visitor with nothing to do or say.",
+    alreadyEscalated
+      ? "A specialist has ALREADY been notified for this visitor earlier in this conversation — do not reintroduce yourself or repeat that you are connecting them again. Instead, warmly acknowledge what they just said, keep helping them make progress on their actual question, and ask a natural follow-up or troubleshooting question to keep them engaged and reassured while the specialist is on the way. Keep shouldEscalate set to true."
+      : "",
     "Return valid JSON with reply, shouldEscalate, escalationReason, and summary.",
     context.length ? `Relevant guidance:\n${context.map(item => `[${item.title}] ${item.content}`).join("\n")}` : "No relevant knowledge source was retrieved.",
-  ].join("\n\n");
+  ].filter(Boolean).join("\n\n");
 
   try {
     const content = await requestCompletion(settings.preferredProvider, settings.preferredModel, [
@@ -501,10 +530,25 @@ export async function sendWidgetMessage(input: { publicId: string; visitorKey: s
       ...history.map(message => ({ role: message.authorType === "visitor" ? "user" : "assistant", content: message.body })),
     ]);
     const decision = parseDecision(content);
-    const finalShouldEscalate = decision.shouldEscalate || !!forcedEscalation;
+    const finalShouldEscalate = alreadyEscalated || decision.shouldEscalate || !!forcedEscalation;
     const finalReason = forcedEscalation || decision.escalationReason;
 
     if (finalShouldEscalate) {
+      if (alreadyEscalated) {
+        // Already routed to a human earlier — keep the AI actively working
+        // the lead instead of re-running handoffConversation(), which would
+        // insert a duplicate "I'm bringing in a specialist" message and
+        // re-fire the escalation event on every single visitor message.
+        await db.insert(supportMessages).values({ conversationId: record.conversation.id, authorType: "ai", body: decision.reply });
+        await db.update(supportConversations).set({
+          lastMessagePreview: decision.reply.slice(0, 280),
+          lastMessageAt: new Date(),
+        }).where(eq(supportConversations.id, record.conversation.id));
+        // Still ping the agent channel every message so nobody assumes the
+        // visitor has gone quiet while waiting.
+        publishSupportUpdate("visitor-replied");
+        return { state: "engaged-waiting" as const, reply: decision.reply };
+      }
       const visibleReply = await handoffConversation(record.conversation.id, finalReason, decision.summary, decision.reply);
       return { state: "handoff" as const, reply: visibleReply };
     }
@@ -517,6 +561,12 @@ export async function sendWidgetMessage(input: { publicId: string; visitorKey: s
     publishSupportUpdate("ai-replied");
     return { state: "resolved" as const, reply: decision.reply };
   } catch {
+    if (alreadyEscalated) {
+      // Already routed — don't re-handoff on a transient AI failure, just
+      // let the agent-side notification carry this message through.
+      publishSupportUpdate("visitor-replied");
+      return { state: "delivered" as const, reply: null };
+    }
     const visibleReply = await handoffConversation(record.conversation.id, "AI provider could not complete this request.", `Visitor asked: ${input.body.slice(0, 420)}`);
     return { state: "handoff" as const, reply: visibleReply };
   }

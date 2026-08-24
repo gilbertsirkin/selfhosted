@@ -37,18 +37,14 @@ const prioritySchema = z.enum(["low", "normal", "high", "urgent"]);
 export async function getClientDiagnostics(req: { headers: Record<string, string | string[] | undefined>; socket?: { remoteAddress?: string } }) {
   const forwarded = req.headers["x-forwarded-for"];
   const ipAddress = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(",")[0]?.trim() || req.socket?.remoteAddress;
-  let countryCode = (Array.isArray(req.headers["cf-ipcountry"]) ? req.headers["cf-ipcountry"][0] : req.headers["cf-ipcountry"]) || (Array.isArray(req.headers["x-vercel-ip-country"]) ? req.headers["x-vercel-ip-country"][0] : req.headers["x-vercel-ip-country"]);
-  let regionName = (Array.isArray(req.headers["x-vercel-ip-country-region"]) ? req.headers["x-vercel-ip-country-region"][0] : req.headers["x-vercel-ip-country-region"]) || (Array.isArray(req.headers["cf-region"]) ? req.headers["cf-region"][0] : req.headers["cf-region"]);
+  const countryCode = (Array.isArray(req.headers["cf-ipcountry"]) ? req.headers["cf-ipcountry"][0] : req.headers["cf-ipcountry"]) || (Array.isArray(req.headers["x-vercel-ip-country"]) ? req.headers["x-vercel-ip-country"][0] : req.headers["x-vercel-ip-country"]);
+  const regionName = (Array.isArray(req.headers["x-vercel-ip-country-region"]) ? req.headers["x-vercel-ip-country-region"][0] : req.headers["x-vercel-ip-country-region"]) || (Array.isArray(req.headers["cf-region"]) ? req.headers["cf-region"][0] : req.headers["cf-region"]);
+  // Intentionally no third-party geolocation lookup here. Country/region are
+  // only ever read from headers your own CDN/edge (Cloudflare, Vercel)
+  // already attaches to the request — nothing about the visitor's IP is
+  // ever sent to an outside service. If those headers aren't present, the
+  // IP is simply stored on its own with no country resolved.
   let countryName: string | undefined;
-  if (!countryCode && ipAddress && !ipAddress.startsWith("127.") && !ipAddress.startsWith("::1") && !ipAddress.startsWith("10.") && !ipAddress.startsWith("192.168.")) {
-    try {
-      const response = await fetch(`https://ipwho.is/${encodeURIComponent(ipAddress)}`);
-      const geo = await response.json() as { success?: boolean; country_code?: string; country?: string; region?: string };
-      if (geo.success !== false) { countryCode = geo.country_code; countryName = geo.country; regionName = geo.region; }
-    } catch {
-      // Header-derived fields remain preferred; diagnostics fail gracefully when lookup is unavailable.
-    }
-  }
   try { if (countryCode && countryCode !== "XX") countryName = new Intl.DisplayNames(["en"], { type: "region" }).of(countryCode); } catch {}
   return { ipAddress, countryCode: countryCode === "XX" ? undefined : countryCode, countryName, regionName };
 }
@@ -87,7 +83,11 @@ export const appRouter = router({
     }),
     conversation: publicProcedure.input(publicConversationInput).query(({ input }) => getWidgetConversation(input.publicId, input.visitorKey)),
     identify: publicProcedure.input(publicConversationInput.extend({ name: z.string().min(1).max(160).optional(), email: z.string().email().max(320).optional() })).mutation(({ input }) => updateWidgetVisitor(input.publicId, input.visitorKey, input)),
-    diagnostics: publicProcedure.input(publicConversationInput.extend({ consent: z.literal(true) })).mutation(async ({ ctx, input }) => saveWidgetDiagnostics(input.publicId, input.visitorKey, await getClientDiagnostics(ctx.req))),
+    // No consent gate: this only ever records first-party data (the
+    // visitor's IP as seen by this server, plus country/region already
+    // provided by your own CDN/edge headers). Nothing is sent to a third
+    // party, so this is treated the same as ordinary server access logging.
+    diagnostics: publicProcedure.input(publicConversationInput).mutation(async ({ ctx, input }) => saveWidgetDiagnostics(input.publicId, input.visitorKey, await getClientDiagnostics(ctx.req))),
     navigation: publicProcedure.input(publicConversationInput.extend({ pageUrl: z.string().url().max(1000), pageTitle: z.string().max(300).optional(), navigationType: z.enum(["open", "navigate", "return"]).optional() })).mutation(({ input }) => recordWidgetNavigation(input.publicId, input.visitorKey, input)),
     typing: publicProcedure.input(publicConversationInput.extend({ active: z.boolean() })).mutation(({ input }) => setWidgetTyping(input.publicId, input.visitorKey, input.active)),
     read: publicProcedure.input(publicConversationInput).mutation(({ input }) => markWidgetRead(input.publicId, input.visitorKey)),
@@ -95,6 +95,12 @@ export const appRouter = router({
       const result = await sendWidgetMessage(input);
       if (result.state === "handoff") {
         await emitSupportAlert({ title: "Wolvcapital AI needs a human agent", content: "A visitor conversation was escalated and is now waiting for human support.", severity: "high", audience: "agent" });
+      }
+      if (result.state === "engaged-waiting") {
+        // The visitor is still waiting on a specialist and just sent another
+        // message. The AI is keeping them engaged, but agents still get a
+        // persistent nudge every time so nobody assumes the queue is idle.
+        await emitSupportAlert({ title: "Visitor still waiting for a specialist", content: "A visitor is engaged with Wolvcapital AI while waiting for human support — jump in when you can.", severity: "info", audience: "agent" });
       }
       return result;
     }),

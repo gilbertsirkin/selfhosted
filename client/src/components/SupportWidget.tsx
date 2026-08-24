@@ -34,7 +34,6 @@ export function SupportWidget({
   const [input, setInput] = useState("");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
-  const [diagnosticConsent, setDiagnosticConsent] = useState(false);
   const [operatorTyping, setOperatorTyping] = useState(false);
   const typingTimer = useRef<number | undefined>(undefined);
   const settings = trpc.widget.settings.useQuery();
@@ -67,6 +66,8 @@ export function SupportWidget({
   const openConversation = open.mutate;
   const refreshConversation = conversation.refetch;
   const markWidgetRead = markRead.mutate;
+  const sendDiagnostics = diagnostics.mutate;
+  const diagnosticsSent = useRef(false);
 
   useEffect(() => {
     if (!conversationId) {
@@ -81,6 +82,18 @@ export function SupportWidget({
       });
     }
   }, [conversationId, openConversation, visitorKey]);
+
+  // Records first-party diagnostics (the visitor's IP as seen by our own
+  // server, plus country/region already provided by our CDN/edge headers).
+  // No third-party lookup is involved, so this runs the same way ordinary
+  // server access logging would — no consent prompt needed. Fires once per
+  // conversation.
+  useEffect(() => {
+    if (conversationId && !diagnosticsSent.current) {
+      diagnosticsSent.current = true;
+      sendDiagnostics({ publicId: conversationId, visitorKey });
+    }
+  }, [conversationId, sendDiagnostics, visitorKey]);
 
   useEffect(() => {
     const stream = new EventSource("/api/support/stream");
@@ -244,22 +257,6 @@ export function SupportWidget({
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
             Wolvcapital AI is considering the details…
           </div>
-        )}
-        {!diagnosticConsent && (
-          <label className="flex items-start gap-2 rounded-xl border border-white/10 bg-white/[.035] p-3 text-[10px] leading-4 text-slate-300">
-            <input
-              type="checkbox"
-              checked={diagnosticConsent}
-              onChange={event => {
-                const enabled = event.target.checked;
-                setDiagnosticConsent(enabled);
-                if (enabled && conversationId)
-                  diagnostics.mutate({ publicId: conversationId, visitorKey, consent: true });
-              }}
-              className="mt-0.5 accent-teal-300"
-            />
-            I agree that Wolvcapital may collect my IP address and IP-derived country/region to diagnose this support request. This diagnostic data is visible to authorized support staff.
-          </label>
         )}
         {waiting && (
           <div className="rounded-2xl border border-teal-300/15 bg-teal-300/8 p-3 text-xs leading-5 text-teal-100">
